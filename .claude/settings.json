@@ -144,6 +144,18 @@
         ],
         "id": "user-prompt:context-gate",
         "description": "Opt-in checkpoint-and-restart gate (ECC_CONTEXT_GATE_MODE=enforce): at >=90% context, order a clean stopping point, a session-scoped checkpoint under the handoff dir, and a fresh-session resume command. Default mode is advisory — inert, suppresses nothing"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"$CLAUDE_PROJECT_DIR/.claude/hooks/caveman/caveman-mode-tracker.js\"",
+            "timeout": 30,
+            "statusMessage": "Tracking caveman mode..."
+          }
+        ],
+        "id": "prompt:caveman-mode-tracker",
+        "description": "Caveman: track /caveman, /ultracave, /megacave and stop-caveman mode switches"
       }
     ],
     "PreCompact": [
@@ -194,6 +206,18 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"$CLAUDE_PROJECT_DIR/.claude/hooks/caveman/caveman-activate.js\"",
+            "timeout": 30,
+            "statusMessage": "Loading caveman mode..."
+          }
+        ],
+        "id": "session:start:caveman-activate",
+        "description": "Caveman: inject the active caveman mode ruleset at session start"
       }
     ],
     "PostToolUse": [
@@ -361,6 +385,32 @@
         ],
         "id": "session:end:marker",
         "description": "Session end lifecycle marker (non-blocking)"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"$CLAUDE_PROJECT_DIR/.claude/hooks/caveman/caveman-stats.js\" --record",
+            "timeout": 5,
+            "statusMessage": "Recording caveman stats..."
+          }
+        ],
+        "id": "session:end:caveman-stats",
+        "description": "Caveman: record session stats"
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"$CLAUDE_PROJECT_DIR/.claude/hooks/caveman/caveman-activate.js\" --subagent",
+            "timeout": 30,
+            "statusMessage": "Loading caveman mode for subagent..."
+          }
+        ],
+        "id": "subagent:start:caveman-activate",
+        "description": "Caveman: hand the session's caveman mode to new subagents"
       }
     ]
   },
