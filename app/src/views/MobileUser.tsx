@@ -7,6 +7,7 @@ import { scoreOpportunity } from '../lib/opportunityScore';
 import { optimize } from '../lib/optimizer';
 import { aggregateByState } from '../lib/signals';
 import { DEFAULT_SWARM_CONFIG } from '../lib/swarm';
+import { BrandMark } from './BrandMark';
 
 type GeoState = 'idle' | 'consent' | 'locating' | 'suggested' | 'denied' | 'outside';
 
@@ -70,7 +71,7 @@ export function MobileUser({ nav }: { nav: Nav }) {
           <div className="phone-notch" />
           <div className="phone-body">
             <header className="m-head">
-              <span className="brand-mark sm">PM</span>
+              <span className="brand-mark sm"><BrandMark /></span>
               <div>
                 <b>Oportunidades cerca de ti</b>
                 <small>{stateCode ? stateByCode(stateCode)?.name : 'Elige tu estado'}</small>

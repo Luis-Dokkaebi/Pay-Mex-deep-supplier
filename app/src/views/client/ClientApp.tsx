@@ -12,6 +12,7 @@ import { BagIcon, PinIcon, SoundIcon, TabIcon, type TabIconName } from './icons'
 import { playCashRegister, prefersReducedMotion } from './feedback';
 import { CHRISTMAS, daysUntil, longToday } from './today';
 import './client.css';
+import { BrandMark } from '../BrandMark';
 
 export type ClientTab = 'inicio' | 'tendencias' | 'guardados' | 'carrito';
 
@@ -186,7 +187,7 @@ export function ClientApp({ initialTab = 'inicio', initialState = null }: Props)
     <div className="capp" ref={root}>
       <header className="cbar">
         <div className="cbrand">
-          <span className="clogo" aria-hidden="true">P</span>
+          <span className="clogo"><BrandMark /></span>
           <div>
             <b>Pay Mex</b>
             <button className="loc" onClick={() => setGeo('ask')}>

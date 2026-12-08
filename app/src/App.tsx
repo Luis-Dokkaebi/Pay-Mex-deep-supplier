@@ -11,6 +11,7 @@ import { PRODUCTS } from './data/demo';
 import { VcTour } from './views/VcTour';
 import { ClientApp } from './views/client/ClientApp';
 import { PhoneFrame } from './views/client/PhoneFrame';
+import { BrandMark } from './views/BrandMark';
 
 const VIEWS = [
   { id: 'vc', label: 'Recorrido para inversionistas' },
@@ -77,7 +78,7 @@ export function App() {
     <div className="shell">
       <aside className="rail">
         <div className="brand">
-          <span className="brand-mark">PM</span>
+          <span className="brand-mark"><BrandMark label="Logotipo" /></span>
           <div>
             <strong>Pay Mex</strong>
             <small>Swarm Orchestrator</small>

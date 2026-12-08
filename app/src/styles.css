@@ -290,3 +290,17 @@ ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
   .phone-notch { display: none; }
   .phone-body { border-radius: 0; height: auto; overflow: visible; padding: 12px 0 24px; }
 }
+
+/* Logotipo: máscara que toma el color del texto del contenedor. */
+.logo-glyph {
+  display: block;
+  width: 64%;
+  aspect-ratio: 1;
+  background: currentColor;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}

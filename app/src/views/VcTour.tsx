@@ -11,6 +11,7 @@ import { ForecastChart, shortDate } from './client/ForecastChart';
 import { TODAY } from './client/today';
 import { ControlRoom } from './ControlRoom';
 import './vc.css';
+import { BrandMark } from './BrandMark';
 
 interface Step {
   readonly id: string;
@@ -277,7 +278,7 @@ export function VcTour({ nav }: { nav: Nav }) {
     <div className={`vc vc-${current.id}`}>
       <aside className="vc-side">
         <div className="vc-brand">
-          <span className="kn-orb" aria-hidden="true" />
+          <span className="kn-orb"><BrandMark label="Logotipo" /></span>
           <div>
             <b>Kiilonova</b>
             <small>× Pay Mex</small>
