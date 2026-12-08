@@ -8,8 +8,13 @@ import { Governance } from './views/Governance';
 import { MobileUser } from './views/MobileUser';
 import { Research } from './views/Research';
 import { PRODUCTS } from './data/demo';
+import { VcTour } from './views/VcTour';
+import { ClientApp } from './views/client/ClientApp';
+import { PhoneFrame } from './views/client/PhoneFrame';
 
 const VIEWS = [
+  { id: 'vc', label: 'Recorrido para inversionistas' },
+  { id: 'app', label: 'App del cliente' },
   { id: 'resumen', label: 'Resumen' },
   { id: 'radar', label: 'Radar México' },
   { id: 'producto', label: 'Product Intelligence' },
@@ -35,7 +40,7 @@ export interface Nav {
 
 function readHash(): ViewId {
   const h = window.location.hash.replace('#/', '');
-  return (VIEWS.find((v) => v.id === h)?.id ?? 'resumen') as ViewId;
+  return (VIEWS.find((v) => v.id === h)?.id ?? 'vc') as ViewId;
 }
 
 export function App() {
@@ -58,6 +63,15 @@ export function App() {
       window.scrollTo({ top: 0 });
     },
   };
+
+  if (view === 'vc') return <VcTour nav={nav} />;
+  if (view === 'app') {
+    return (
+      <div className="app-stage">
+        <PhoneFrame><ClientApp /></PhoneFrame>
+      </div>
+    );
+  }
 
   return (
     <div className="shell">
@@ -82,7 +96,7 @@ export function App() {
       </aside>
       <main className="main">
         <div className="sim-banner" role="note">
-          SIMULACIÓN · Productos, proveedores, creadores y señales son ficticios. Motores de cálculo reales y deterministas.
+          Consola de operación · entorno de demostración con datos de ejemplo. Motores de cálculo reales y deterministas.
         </div>
         {view === 'resumen' && <Overview nav={nav} />}
         {view === 'radar' && <Radar nav={nav} />}

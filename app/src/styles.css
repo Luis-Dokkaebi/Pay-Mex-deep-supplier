@@ -50,7 +50,9 @@ a { color: var(--accent-strong); }
 .rail nav a.active { background: #f5f1e8; color: var(--ink); font-weight: 600; }
 .rail-note { margin-top: auto; font-size: 12px; color: #a8a39a; border-top: 1px solid #33363a; padding-top: 16px; }
 .main { padding: 0 40px 64px; max-width: 1320px; width: 100%; min-width: 0; }
-.sim-banner { margin: 0 -40px 28px; padding: 8px 40px; background: var(--sim-soft); color: var(--sim); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; border-bottom: 1px solid #d9ccf5; }
+.sim-banner { margin: 0 -40px 28px; padding: 8px 40px; background: var(--surface-2); color: var(--ink-2); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; border-bottom: 1px solid var(--line); }
+.app-stage { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: radial-gradient(800px 500px at 50% 0%, #d5ece8, transparent 70%), var(--paper); }
+@media (max-width: 520px) { .app-stage { padding: 0; display: block; } }
 
 /* Headings */
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 20px; padding-bottom: 18px; border-bottom: 2px solid var(--ink); }
@@ -280,4 +282,11 @@ ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
   .stats-row { grid-template-columns: 1fr 1fr; }
   .pipeline { grid-template-columns: 1fr; }
   .table { font-size: 13px; display: block; overflow-x: auto; }
+}
+
+/* En un teléfono real no se dibuja un teléfono dentro del teléfono: sin marco ni muesca. */
+@media (max-width: 520px) {
+  .phone { width: 100%; height: auto; border-radius: 0; padding: 0; background: none; box-shadow: none; }
+  .phone-notch { display: none; }
+  .phone-body { border-radius: 0; height: auto; overflow: visible; padding: 12px 0 24px; }
 }

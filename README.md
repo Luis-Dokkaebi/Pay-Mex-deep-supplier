@@ -3,6 +3,20 @@
 Pay Mex — Swarm Orchestrator: inteligencia comercial geolocalizada y optimización de cada
 transacción de importación China → México. La app vive en `app/` (Vite + React + TypeScript).
 
+## Vistas
+
+| Ruta | Para quién | Qué muestra |
+| --- | --- | --- |
+| `#/vc` (inicio) | Inversionistas | Recorrido de 7 pasos: app del cliente, tendencias, enjambre de 33 agentes (Kiilonova Core), pronóstico de costo, decisión y matemática del negocio |
+| `#/app` | Cliente | App móvil: catálogo, ficha de producto, carrito con −10% en playeras desde 1,000 piezas, swipe de tendencias navideñas, búsqueda de fábricas en 8 países |
+| `#/resumen`, `#/usuario`, … | Operación | Consola original (radar, inteligencia de producto, sala de control, agentes, gobernanza) |
+
+Es una demo del producto con datos de ejemplo: cotizaciones, fábricas y métricas de tendencia
+son ficticias. Los enlaces a TikTok, Instagram y Facebook abren páginas públicas de hashtag reales;
+no hay publicaciones, creadores ni ventas inventadas. Las fotos de producto son ilustraciones SVG;
+para usar fotos reales, coloca el archivo en `app/public/img/` y asigna su ruta al campo `image`
+del producto en `app/src/data/catalog.ts`.
+
 ## Qué incluye
 
 | Módulo | Archivo | Estado |

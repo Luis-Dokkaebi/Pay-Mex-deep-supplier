@@ -132,7 +132,7 @@ export function MobileUser({ nav }: { nav: Nav }) {
                     <div className="m-facts">
                       <span>Costo puesto est.<b>{plan ? mxn(plan.unitCostMXN) : '—'}/u</b></span>
                       <span>Entrega est.<b>{plan ? `${plan.leadTimeDays}±${plan.leadTimeStdDays} días` : '—'}</b></span>
-                      <span>Ventas<b>{agg.salesLabel === 'Ventas confirmadas' ? 'Confirmadas' : 'No verificadas'}</b></span>
+                      <span>Ventas<b>{agg.salesLabel === 'Ventas confirmadas' ? 'Simuladas' : agg.salesLabel === 'Sin datos' ? 'Sin datos' : 'No verificadas'}</b></span>
                     </div>
                     {warnings.length > 0 && <ul className="m-warn">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
                     <div className="m-actions">
