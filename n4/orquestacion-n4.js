@@ -13,6 +13,10 @@
  * Página de inicio: portada, 13 enlaces con el mismo formato (hipótesis y tesis propias de cada sitio)
  * y, al lado de la orquestación, un panel para VC / hedge funds en orden estricto:
  * Fase 1 ejecución y despliegue multi-agente → Fase 2 desglose paso a paso → Fase 3 hipótesis y tesis.
+ *
+ * Debajo, después del match de proveedores, va la variante «cuant» (mismo grafo, solo cambian nombres):
+ *   <orquestacion-n4 variante="cuant" sitio="Pay Mex Gamma"></orquestacion-n4>
+ * red neuronal de moda por influencers + motor cuant MXN/CNY que asume el riesgo en alza y en baja.
  * Es un solo archivo a propósito (se copia tal cual a cada sitio, sin build), por eso pasa de 800 líneas.
  */
 (() => {
@@ -535,6 +539,189 @@
     });
   };
 
+  /* ---------- Matemática cuant (métodos estadísticos públicos; datos simulados) ---------- */
+  const VELAS_ANO = 6 * 252; // velas de 4 h en un año hábil
+  const VENTANA = 20;
+  const Z_ENTRADA = 1;
+  const Z_SALIDA = 0.2;
+  const KELLY_PARTE = 0.25;
+  const APALANCAMIENTO_MAX = 3;
+  const UMBRAL_VENTAJA = 0.15;
+  const Z_VAR99 = 2.33;
+  const COSTO_OPERACION = 0.0008; // 8 pb por cambio de posición (spread + comisión)
+  const mean = (xs) => xs.reduce((t, v) => t + v, 0) / (xs.length || 1);
+  const stdev = (xs) => { const m = mean(xs); return Math.sqrt(mean(xs.map((v) => (v - m) ** 2))); };
+  const signed = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+
+  // Vida media de la reversión: AR(1) sobre el log del precio ≈ proceso Ornstein-Uhlenbeck discreto.
+  function halfLife(closes) {
+    const lp = closes.map(Math.log);
+    const xs = lp.slice(0, -1); const ys = lp.slice(1);
+    const mx = mean(xs); const my = mean(ys);
+    const cov = xs.reduce((t, x, i) => t + (x - mx) * (ys[i] - my), 0);
+    const vx = xs.reduce((t, x) => t + (x - mx) ** 2, 0) || 1e-12;
+    const phi = Math.min(0.999, Math.max(0.01, cov / vx));
+    return Math.log(2) / -Math.log(phi);
+  }
+
+  // Backtest de reversión a la media: posición +1 (alcista) / −1 (bajista) / 0 por z-score de 20 velas, neto de costos.
+  function backtest(closes) {
+    let pos = 0; let eq = 0; let peak = 0; let mdd = 0; let nLong = 0; let nShort = 0;
+    const rets = [];
+    for (let t = VENTANA - 1; t < closes.length - 1; t += 1) {
+      const win = closes.slice(t - VENTANA + 1, t + 1);
+      const z = (closes[t] - mean(win)) / (stdev(win) || 1e-9);
+      const next = z < -Z_ENTRADA ? 1 : z > Z_ENTRADA ? -1 : Math.abs(z) < Z_SALIDA ? 0 : pos;
+      if (next !== pos && next === 1) nLong += 1;
+      if (next !== pos && next === -1) nShort += 1;
+      const cost = Math.abs(next - pos) * COSTO_OPERACION;
+      pos = next;
+      const r = pos * Math.log(closes[t + 1] / closes[t]) - cost;
+      rets.push(r);
+      eq += r; peak = Math.max(peak, eq); mdd = Math.max(mdd, peak - eq);
+    }
+    return { rets, mdd, nLong, nShort };
+  }
+
+  // Muchas señales débiles combinadas: cada una acierta poco, juntas dan una ventaja pequeña y repetible.
+  function quantStats(fx, fxa, trendScore, exposure) {
+    const closes = fx.candles.map((c) => c.c);
+    const lr = closes.slice(1).map((c, i) => Math.log(c / closes[i]));
+    const sdBar = stdev(lr) || 1e-9;
+    const { rets, mdd, nLong, nShort } = backtest(closes);
+    const live = rets.filter((r) => r !== 0);
+    const mu = mean(rets); const sd = stdev(rets);
+    const kelly = sd ? mu / (sd * sd) : 0;
+    const mom = Math.tanh(lr.slice(-5).reduce((t, v) => t + v, 0) / (sdBar * Math.sqrt(5)));
+    const signals = [
+      ["Reversión a la media (−z de 20 velas)", 0.5, Math.tanh(-fxa.z / 1.5)],
+      ["Momentum de 5 velas", 0.25, mom],
+      // Centrada en el umbral DE MODA: solo una moda fuerte anticipa más compra de CNY.
+      ["Demanda por moda (pagos futuros en CNY)", 0.25, Math.max(-1, Math.min(1, (trendScore - HOT) * 3))],
+    ];
+    const conf = 1 - 0.5 * fx.pVol; // régimen volátil: misma dirección, menor tamaño
+    const edge = conf * signals.reduce((t, [, w, v]) => t + w * v, 0);
+    const dir = edge > UMBRAL_VENTAJA ? "alcista" : edge < -UMBRAL_VENTAJA ? "bajista" : "neutral";
+    return {
+      signals, conf, edge, dir, kelly, mdd, nLong, nShort,
+      half: halfLife(closes.slice(-40)),
+      lev: Math.min(APALANCAMIENTO_MAX, Math.max(0, kelly * KELLY_PARTE)),
+      hit: live.length ? live.filter((r) => r > 0).length / live.length : 0.5,
+      sharpe: sd ? (mu / sd) * Math.sqrt(VELAS_ANO) : 0,
+      pWin: 0.5 + 0.03 * Math.abs(edge),
+      var99: exposure * sdBar * Math.sqrt(6) * Z_VAR99,
+    };
+  }
+
+  /* ---------- Variante «cuant»: la página que va debajo, después del match ----------
+   *   <orquestacion-n4 variante="cuant" sitio="Pay Mex Deep Supplier"></orquestacion-n4>
+   * Mismo grafo (mismos ids, capas, vínculos y posiciones); solo cambian nombres, fases y guion.
+   * Enfoque: red neuronal que decide qué está de moda por los influencers y motor cuantitativo
+   * MXN/CNY que asume el riesgo operando en alza y en baja. [función, etiqueta visible] */
+  const NOMBRES_CUANT = {
+    "AG-33": ["Orquestador cuant N4 · combina señales débiles", "Orquestador cuant"],
+    "AG-01": ["Memoria de señales y parámetros"], "AG-02": ["Planificador recursivo de operaciones"],
+    "AG-03": ["Evaluador autoevolutivo de PnL"], "AG-04": ["Límites de riesgo y apalancamiento"],
+    "AG-05": ["Orden que llega del match de proveedores", "Post-match"], "AG-06": ["Calendario de pagos en CNY"],
+    "AG-07": ["Exposición por factura"], "AG-08": ["Plazo hasta el pago al proveedor"],
+    "AG-09": ["Capa de entrada: señales de influencers", "Red neuronal moda"], "AG-10": ["Embeddings creador × producto"],
+    "AG-11": ["Capa oculta tanh (5 neuronas)"], "AG-12": ["Salida sigmoide: P(moda)"],
+    "AG-13": ["Ranking de artículos de moda"], "AG-14": ["Retropropagación autoevolutiva"],
+    "AG-15": ["Motor cuant MXN/CNY", "Motor cuant FX"], "AG-16": ["Velas y régimen oculto de Markov"],
+    "AG-17": ["Soportes, resistencias y reversión OU"], "AG-18": ["Operación alcista (larga CNY)"],
+    "AG-19": ["Operación bajista (corta CNY)"], "AG-20": ["Kelly fraccional y riesgo asumido"],
+    "AG-21": ["Exposición neta"], "AG-22": ["Drawdown máximo"], "AG-23": ["Liquidez del par"],
+    "AG-24": ["Contraparte de cobertura"], "AG-25": ["Z-score extremo"], "AG-26": ["Ruptura de régimen"],
+    "AG-27": ["Calidad de velas"], "AG-28": ["Sesgo de un solo influencer"], "AG-29": ["Deriva de la red neuronal"],
+    "AG-30": ["Latencia de ejecución"], "AG-31": ["Conciliación de PnL"], "AG-32": ["Auditoría de operaciones"],
+    IA1: ["Señal de moda", "Señal moda"], "IA1.1": ["Peso por influencer", "Peso influencer"],
+    IA2: ["Combinador de señales débiles", "Combinador"], "IA2.1": ["Libro de posiciones", "Libro"],
+    IA3: ["Ejecución alcista / bajista", "Ejecución"], "IA3.1": ["Spot ejecutado", "Spot"],
+    CMX: ["Match de proveedores cerrado", "Match cerrado"], PCN: ["Proveedor en China (cobra en CNY)", "Proveedor CN"],
+  };
+  const GRUPOS_CUANT = { gob: "Gobernanza cuant N4", match: "Entrada post-match", tend: "Red neuronal de moda",
+    fx: "Motor cuant MXN/CNY", cent: "Centinelas estadísticos", ia: "Flujo de señales", ext: "Externos" };
+  const PHASES_CUANT = ["Post-match", "Influencers", "P(moda)", "Velas y régimen", "Señales débiles", "Kelly y riesgo",
+    "Alcista / bajista", "Autoevolución"];
+  const ROLES_CUANT = ["Orquestador cuant N4: combina señales débiles", "Gobernanza: memoria, plan, evaluación y límites",
+    "Entrada post-match: orden, pagos en CNY y plazo", "Red neuronal de moda por influencers (4·5·1)",
+    "Motor cuant MXN/CNY: alcista, bajista y Kelly", "12 centinelas estadísticos en paralelo", "Combinador de señales y libro de posiciones"];
+  const PASOS_CUANT = [
+    "La orden del match llega al motor cuant con su monto en CNY y su plazo de pago.",
+    "La capa de entrada lee influencers y la capa oculta tanh procesa menciones, engagement, velocidad y sentimiento.",
+    "La salida sigmoide da P(moda) y ordena los artículos; IA1 emite la señal de moda.",
+    "AG-15 lee el spot MXN/CNY, el régimen oculto de Markov, soportes, resistencias y la vida media de reversión.",
+    "IA2 combina señales débiles (reversión, momentum y demanda por moda) en una sola ventaja.",
+    "AG-20 dimensiona con Kelly fraccional y los centinelas validan exposición, VaR y drawdown; Pay Mex asume el riesgo.",
+    "IA3 ejecuta la operación alcista o bajista y AG-31 concilia el PnL.",
+    "AG-03 mide acierto y Sharpe, AG-14 reentrena la red y el planificador reinicia con lo aprendido.",
+  ];
+  const MOTORES_CUANT = [
+    ["Spread FX con riesgo asumido", "El cliente recibe tipo de cambio fijo; el motor decide cuánto cubrir y cuánto operar.", "El mismo motor sirve a las órdenes de todos los sitios."],
+    ["Ventaja pequeña × muchas operaciones", "Cada operación acierta apenas por encima del 50 %, pero se repite en cada orden.", "El resultado depende del número de operaciones, no de una apuesta grande."],
+    ["Señal de moda como dato", "La red neuronal de moda se vende como suscripción y decide las compras.", "Costo marginal cercano a cero por cliente adicional."],
+    ["Autoevolución", "Cada corrida reentrena la red y recalibra el régimen.", "El margen mejora con el volumen, no con la plantilla."],
+  ];
+  const RIESGOS_CUANT = [
+    ["Exposición cambiaria", "AG-21 exposición neta · AG-20 Kelly fraccional"],
+    ["Pérdida extrema", "AG-22 drawdown máximo · AG-25 z-score extremo"],
+    ["Cambio de régimen", "AG-26 ruptura de régimen · AG-16 Markov"],
+    ["Liquidez y contraparte", "AG-23 liquidez · AG-24 contraparte"],
+    ["Modelo que se degrada", "AG-27 calidad de velas · AG-29 deriva de la red"],
+    ["Moda falsa", "AG-28 sesgo de un solo influencer"],
+    ["Error operativo", "AG-31 conciliación · AG-32 auditoría"],
+  ];
+  const dirTxt = (d) => ({ alcista: "▲ ALCISTA · compra CNY", bajista: "▼ BAJISTA · vende CNY", neutral: "◆ NEUTRAL · mantiene" }[d]);
+  const SCRIPT_CUANT = [
+    [0, "CMX", "AG-33", (s) => `Match de proveedores cerrado en ${s.sitio}: la orden pasa al motor cuant N4.`],
+    [0, "AG-33", "AG-05", (s) => `Orden post-match: ${num(s.qty)} piezas de ${s.top.name}.`],
+    [0, "AG-05", "AG-06", (s) => `Pago al proveedor programado: ¥${num(s.price * s.qty)} en CNY.`],
+    [0, "AG-05", "AG-07", (s) => `Exposición de la factura: ${mxn(s.total)} a tipo de cambio fijo.`],
+    [0, "AG-05", "AG-08", () => "Plazo hasta el pago: 30 días; es el horizonte del riesgo cambiario."],
+    [1, "INF", "AG-09", (s) => `Capa de entrada: ${num(s.top.mentions)} menciones, engagement, velocidad y sentimiento.`],
+    [1, "AG-09", "AG-10", () => "Embeddings creador × producto: cada influencer pesa según su historial."],
+    [1, "AG-09", "AG-11", (s) => `Capa oculta tanh: ${s.h.map((v) => v.toFixed(2)).join(" · ")}.`],
+    [2, "AG-09", "AG-12", (s) => `Salida sigmoide: P(moda) ${pct(s.top.score)} para ${s.top.name}.`],
+    [2, "AG-09", "IA1", (s) => `IA1 emite la señal: ${s.top.score > HOT ? "DE MODA" : "en observación"}.`],
+    [2, "IA1", "IA1.1", (s) => `Pesos por influencer recalculados: ${s.hot} artículos sobre el umbral de ${pct(HOT)}.`],
+    [2, "AG-09", "AG-13", (s) => `Ranking: 1) ${s.trends[0].name} · 2) ${s.trends[1].name} · 3) ${s.trends[2].name}.`],
+    [3, "MFX", "AG-15", (s) => `Spot MXN/CNY ${s.fxa.last.c.toFixed(4)} · media 20 velas ${s.fxa.sma.toFixed(4)}.`],
+    [3, "AG-15", "AG-16", (s) => `Régimen oculto de Markov de 2 estados: P(volátil) ${pct(s.fx.pVol)}.`],
+    [3, "AG-15", "AG-17", (s) => `Soporte ${s.fxa.support.toFixed(4)} · resistencia ${s.fxa.resistance.toFixed(4)} · vida media OU ${s.q.half.toFixed(1)} velas.`],
+    [4, "AG-33", "IA2", (s) => `Combinador: ${s.q.signals.length} señales débiles · ventaja ${signed(s.q.edge)} · confianza ${pct(s.q.conf)}.`],
+    [4, "AG-17", "AG-18", (s) => `Operación alcista ${s.q.dir === "alcista" ? "ACTIVA" : "en espera"} · z = ${s.fxa.z.toFixed(2)}.`],
+    [4, "AG-17", "AG-19", (s) => `Operación bajista ${s.q.dir === "bajista" ? "ACTIVA" : "en espera"} · P(acierto) ${pct(s.q.pWin)}.`],
+    [5, "AG-15", "AG-20", (s) => `Kelly f* = ${s.q.kelly.toFixed(2)} · ¼ de Kelly con tope ${APALANCAMIENTO_MAX}×: ${s.q.lev.toFixed(2)}×.`],
+    [5, "AG-21", "AG-20", (s) => `Exposición neta ${mxn(s.total * s.fxa.hedge)} · VaR 99 % a 1 día ${mxn(s.q.var99)}.`],
+    [5, "AG-22", "AG-20", (s) => `Drawdown máximo simulado ${pct(s.q.mdd)}: dentro de política.`],
+    [5, "AG-04", "AG-20", (s) => `Pay Mex asume el riesgo: tipo de cambio fijo al cliente y cobertura ${pct(s.fxa.hedge)}.`],
+    [6, "AG-33", "IA3", (s) => `IA3 ejecuta: ${dirTxt(s.q.dir)}.`],
+    [6, "IA2", "IA2.1", (s) => `Libro: ${s.q.nLong} operaciones alcistas y ${s.q.nShort} bajistas en la muestra.`],
+    [6, "IA3", "IA3.1", (s) => `Spot ejecutado a ${s.fxa.last.c.toFixed(4)} MXN por CNY.`],
+    [6, "AG-31", "BMX", (s) => `Conciliación de PnL: resultado simulado ${mxn(s.fx.pnl)}.`],
+    [7, "AG-33", "AG-03", (s) => `Evaluador: acierto ${pct(s.q.hit)} · Sharpe anualizado ${s.q.sharpe.toFixed(2)} (muestra corta, ruidoso).`],
+    [7, "AG-29", "AG-03", () => "Deriva revisada: la red de moda se compara contra la venta real."],
+    [7, "AG-09", "AG-14", () => "Retropropagación: los pesos 4·5·1 se ajustan con el error de la corrida."],
+    [7, "AG-33", "AG-02", (s) => `Planificador recursivo reinicia: la corrida ${s.run + 1} hereda lo aprendido.`],
+  ];
+
+  // Configuración de cada variante. La estructura del grafo es la misma; cambian textos y guion.
+  const VARIANTES = {
+    base: { agents: AGENTS, groups: GROUPS, phases: PHASES, despliegue: DESPLIEGUE, motores: MOTORES, riesgos: RIESGOS,
+      hip: "Un solo enjambre de 33 agentes puede ejecutar de punta a punta la importación México–China: match, tendencia, compra, cambio de divisas, pago y aprendizaje." },
+    cuant: {
+      agents: AGENTS.map(([id, g, name, label, evo]) => {
+        const n = NOMBRES_CUANT[id];
+        return n ? [id, g, n[0], label ? n[1] || label : "", evo] : [id, g, name, label, evo];
+      }),
+      groups: Object.fromEntries(Object.entries(GROUPS).map(([k, g]) => [k, { ...g, label: GRUPOS_CUANT[k] }])),
+      phases: PHASES_CUANT,
+      despliegue: DESPLIEGUE.map(([lvl, id, , ids], i) => [lvl, id, ROLES_CUANT[i], ids]),
+      motores: MOTORES_CUANT, riesgos: RIESGOS_CUANT, pasos: PASOS_CUANT, script: SCRIPT_CUANT,
+      hip: "Después del match, una red neuronal de moda y un motor cuant que combina señales débiles pueden asumir el riesgo cambiario México–China con una ventaja pequeña pero repetible en cada orden.",
+    },
+  };
+
   // Marca Paymex BTC (fuente: Luis-Dokkaebi/PayMexTriple · brand/)
   const SIMBOLO = `<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 962 1296"><path fill-rule="evenodd" fill="currentColor" d="M 302 3.1 C 264.2 11.2,235.3 38.5,225.3 75.6 C 222.6 85.5,222.6 85.6,222.2 127.7 L 221.9 169.9 157.7 170.2 L 93.5 170.6 83.5 173.3 C 44.7 183.8,15 213.5,4.2 252.7 L 1.5 262.5 1.5 648 C 1.5 1065.2,1.1 1038,6.8 1055 C 17.3 1086.8,43 1112.9,74.5 1123.7 C 91.2 1129.4,89.5 1129.3,158.2 1129.7 L 222 1130.1 222 1156.9 C 222 1171.7,222.5 1188.3,223 1193.9 C 228.9 1251.4,277.2 1294.7,335 1294.4 C 389.1 1294.1,433.6 1257,444.5 1203 C 445.8 1196.6,446.1 1174.8,446.7 1052.8 L 447.3 910 349.4 909.8 L 251.5 909.5 246.6 907 C 239.6 903.4,230.3 892.9,225.2 882.8 L 221 874.4 221 657.4 C 221 416.1,220.4 435.9,227.9 420.5 C 233 410.1,241.4 401.5,251.3 396.6 C 265.7 389.5,248.3 390,486.5 390 L 701.5 390 707.3 392.4 C 721.6 398.3,733.2 408,737.9 417.9 L 740.5 423.5 740.8 517.8 L 741 612 851 612 L 961 612 961 444.8 C 961 263,961.1 268,955.4 250 C 944.5 215.3,916.9 187,882.7 175.5 C 867.5 170.4,860.7 170,794.3 170 L 733.1 170 732.8 127.8 C 732.4 85.9,732.4 85.4,729.8 75.9 C 720.2 40.4,694.3 14.4,658.7 4.3 C 645.1 0.5,606 -0.3,590 3 C 551.5 10.8,522.4 38,512.2 75.9 C 509.7 85.4,509.6 86,509.2 127.8 L 508.8 170 477.5 170 L 446.1 170 445.8 127.8 C 445.4 85.6,445.4 85.5,442.7 75.6 C 433.2 40.4,407.3 14.4,371.7 4.3 C 358.6 0.6,317 -0.1,302 3.1 M 536.3 686.8 C 526.3 690.3,519.2 698.3,517 708.4 C 516.2 712,516 757.5,516.2 865 L 516.5 1016.5 519.3 1022.2 C 522.5 1028.6,527.3 1033.3,533.9 1036.4 L 538.5 1038.5 693 1038.5 L 847.5 1038.5 853.2 1035.7 C 859.6 1032.5,864.3 1027.7,867.4 1021.1 L 869.5 1016.5 869.5 862 L 869.5 707.5 867.4 702.9 C 864.3 696.3,859.6 691.5,853.2 688.3 L 847.5 685.5 694.5 685.3 C 549.7 685.1,541.2 685.1,536.3 686.8"/></svg>`;
   const LOGOTIPO = `<svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1763 249"><path fill-rule="evenodd" fill="currentColor" d="M 57.6 0.7 C 47.8 3.2,42 12.6,42 25.9 L 42 32.8 28.2 33.2 C 10.7 33.6,4.9 36.8,1.1 47.9 C -0.4 52.6,-0.5 196.8,1.1 202.5 C 2.5 207.6,10.3 215.4,15 216.3 C 16.8 216.7,23.6 217,30.1 217 L 42 217 42 222.2 C 42 246.1,64.4 257.8,79.8 242 C 84.6 237,85 234.1,85 203.2 L 85 175 66.1 175 L 47.2 175 44.6 171.9 L 42 168.8 42 126.7 C 42 86.6,42.1 84.3,44 81.3 C 47.8 75,47.6 75,93.2 75 C 146.3 75,142 72.8,142 99.7 L 142 118 163 118 L 184 118 184 83.1 L 184 48.2 180.8 43.4 C 174.7 34.5,170.9 33.1,152.8 33 L 141 33 141 24.8 C 141 14.9,139 9.8,133.6 5.3 C 123.3 -3.1,107.8 -0.9,100.5 10 C 97.9 13.9,97.5 15.5,97.2 23.7 L 96.8 33 90.9 33 L 85 33 85 24.8 C 85 13.7,83.8 9.8,79 5.7 C 73.2 0.8,64.9 -1.1,57.6 0.7 M 1665.4 72.5 C 1636 76.5,1618 90.9,1612.6 114.7 C 1603.2 156.4,1633.6 183.3,1690 183.3 C 1717.2 183.2,1737.6 175.3,1752.3 159.1 C 1756.5 154.4,1762 144.7,1762 142.1 C 1762 140.2,1713.5 140.6,1712 142.5 C 1701.5 155.1,1677.7 156.1,1666.4 144.4 C 1650.3 127.8,1662.6 100,1686.1 100 C 1698.2 100,1710.1 104.6,1712.9 110.4 L 1714.3 113.3 1728.4 112.7 C 1736.1 112.3,1746.7 112,1751.8 112 C 1762.7 112,1762.7 112,1757.3 101.8 C 1750.8 89.4,1741.9 81.5,1728 76 C 1716.7 71.4,1685.7 69.7,1665.4 72.5 M 247.7 73.6 C 247.3 74,247 98.3,247 127.7 L 247 181 270 181 L 293 181 293 165.6 L 293 150.2 323.2 149.8 C 356.7 149.3,362.1 148.6,372.8 142.9 C 386.7 135.4,393.8 123.7,394 108.2 C 394.1 91.8,384.4 81.9,362.5 75.9 C 354.8 73.8,352.3 73.6,301.5 73.3 C 272.3 73.1,248.1 73.2,247.7 73.6 M 450.8 76.2 C 449.5 78,447.3 81.3,446 83.5 C 443.9 87,436.5 98.6,425.2 116 C 423.3 119,420.7 123.1,419.5 125 C 417.5 128.2,414 133.7,404.8 148 C 402.8 151,397.4 159.5,392.6 166.8 C 387.9 174.1,384 180.3,384 180.6 C 384 180.8,394.6 180.9,407.6 180.8 L 431.3 180.5 436.3 171.8 L 441.2 163 474.6 163 L 508.1 163 509.1 165.2 C 509.6 166.5,511.8 170.4,513.9 174 L 517.7 180.5 540.9 180.8 C 556.2 180.9,564 180.7,564 180 C 564 179.4,560.6 173.7,556.4 167.2 C 540.7 143,524.3 117.4,519.7 109.8 C 517.7 106.3,511.6 96.8,506.2 88.5 L 496.4 73.5 474.8 73.2 L 453.3 73 450.8 76.2 M 872.4 77.2 C 870.9 79.6,868.5 83.3,867 85.5 C 865.6 87.7,861.8 93.8,858.6 99 C 855.5 104.2,849.8 113.5,846.1 119.5 C 842.3 125.5,836.9 134.3,834.1 139 C 831.3 143.7,828.7 148.1,828.2 148.8 C 827.4 150,827.1 149.7,811.2 124 C 807.6 118.2,803.1 111,801.1 107.8 C 799.1 104.7,796 99.8,794.2 96.8 C 792.5 93.9,788.7 87.9,786 83.5 C 783.2 79.2,781 75.2,781 74.8 C 781 74.4,768.2 74,752.5 74 L 724 74 724 127.5 L 724 181 746.9 181 L 769.7 181 770.3 172.8 C 770.7 168.2,771 156.2,771.1 146 C 771.1 135.8,771.5 125.4,771.8 122.8 L 772.5 118.1 778.5 128.6 C 781.8 134.4,785.2 140.3,786.1 141.8 C 787 143.3,791.2 150.6,795.5 158 C 799.7 165.4,804.6 173.6,806.2 176.3 L 809.2 181 827.3 180.8 L 845.3 180.5 847 177.5 C 848 175.8,854.7 164.2,862 151.5 C 869.3 138.8,876 127.2,876.8 125.5 C 877.7 123.9,879.4 121,880.7 119.1 L 883 115.7 883 148.4 L 883 181 906 181 L 929 181 929 127 L 929 73 902 73 L 875 73 872.4 77.2 M 951 126 L 951 179 1016 179 L 1081 179 1081 166 L 1081 153 1040 153 L 999 153 999 145.5 L 999 138 1031.2 137.8 L 1063.5 137.5 1063.5 127.5 L 1063.5 117.5 1030.8 117.2 L 998 117 998 108.5 L 998 100 1037 100 L 1076.1 100 1075.8 86.8 L 1075.5 73.5 1013.2 73.2 L 951 73 951 126 M 1103.3 73.7 L 1087 74 1094.2 80.8 C 1098.2 84.5,1106 91.8,1111.5 97.1 C 1117 102.4,1126 110.8,1131.5 115.9 C 1137 121,1141.5 125.6,1141.5 126.1 C 1141.5 126.6,1129.7 138.8,1115.2 153.3 C 1100.8 167.8,1089 179.9,1089 180.3 C 1089 180.7,1099.3 181,1111.9 181 L 1134.7 181 1147.5 167.2 C 1154.6 159.7,1161.2 152.6,1162.2 151.5 C 1164 149.6,1164.3 149.8,1179.8 165.3 L 1195.5 181 1218 181 L 1240.5 181 1213.7 154.2 C 1199 139.5,1187 127,1187 126.3 C 1187 125.7,1199.5 113.7,1214.7 99.8 L 1242.4 74.5 1218.5 74.2 L 1194.5 73.9 1179.8 89.2 L 1165 104.5 1149.3 88.8 L 1133.5 73 1126.5 73.2 C 1122.6 73.3,1112.2 73.6,1103.3 73.7 M 1309 126 L 1309 179 1368.4 179 C 1432.9 179,1436.9 178.7,1448.3 173.5 C 1469.9 163.5,1468.2 133.1,1445.7 127.9 C 1440.4 126.6,1438 125,1441.6 125 C 1442.4 125,1445.2 123.6,1447.7 121.9 C 1458.7 114.3,1460.2 96.5,1450.6 86.2 C 1446.6 81.8,1440.2 78.6,1429.4 75.5 L 1420.8 73 1364.9 73 L 1309 73 1309 126 M 1473 86 L 1473 99 1494 99 L 1515 99 1515 139.5 L 1515 180 1538 180 L 1561 180 1561 139.5 L 1561 99 1581.5 99 L 1602 99 1602 86 L 1602 73 1537.5 73 L 1473 73 1473 86 M 544.5 76 C 545.5 77.1,558.8 90,574.1 104.7 L 602 131.4 602 156.2 L 602 181 625 181 L 648 181 648 155.6 L 648 130.3 659.2 119.4 C 665.4 113.4,678.3 100.7,688 91.3 L 705.5 74 679.5 74.1 L 653.5 74.1 639.6 90.1 C 631.9 98.8,625.3 106,625 106 C 624.6 106,618.8 100,612 92.8 C 605.2 85.5,598.4 78.3,597 76.8 L 594.5 74.1 568.6 74 C 542.8 74,542.7 74,544.5 76 M 292.6 99.7 C 292.3 100,292 105.7,292 112.2 L 292 124 309.2 124.2 C 332.8 124.5,336.5 124.3,341 122 C 351.5 116.7,349.9 105.3,338.2 101.7 C 333.3 100.1,293.9 98.4,292.6 99.7 M 1355 107.4 L 1355 116 1375.2 116 C 1386.4 116,1397.2 115.5,1399.3 114.9 C 1407 112.8,1409.4 106.6,1404.4 101.9 C 1401.9 99.5,1401.6 99.5,1378.4 99.2 L 1355 98.9 1355 107.4 M 467.9 116.6 C 464.9 121.8,461.2 128.4,459.7 131.1 L 456.9 136 474.5 136 C 488.3 136,492 135.7,491.4 134.8 C 488 128.6,474.4 107,473.9 107 C 473.6 107,470.9 111.3,467.9 116.6 M 100.7 133.8 C 99.2 135.4,99 139.2,99 166.3 C 99 196.8,99 196.9,101.2 198.4 C 103.1 199.8,107.9 200,133.2 200 C 161.7 200,163.1 199.9,165 198 C 166.9 196.1,167 194.7,167 166 C 167 137.3,166.9 135.9,165 134 C 162 131,103.3 130.9,100.7 133.8 M 1355 143.6 L 1355 152.2 1380.2 151.8 C 1407.3 151.5,1409.2 151.1,1411.1 146.3 C 1412.6 142.2,1410.3 138.8,1404.5 136.8 C 1400.4 135.4,1395.5 135.1,1377.2 135 L 1355 135 1355 143.6"/></svg>`;
@@ -645,7 +832,17 @@ canvas{display:block;width:100%;height:260px}
 @media (max-width:640px){.phases{grid-template-columns:repeat(2,minmax(0,1fr))}.phases button{min-width:0}.vt{font-size:11px}.vt td,.vt th{padding:4px 3px}}
 .live{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px}
 .live span{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px;font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
-.live b{display:block;font-size:14px;color:var(--tx);letter-spacing:0;margin-top:2px}`;
+.live b{display:block;font-size:14px;color:var(--tx);letter-spacing:0;margin-top:2px}
+.qhero{display:flex;gap:28px;align-items:center;justify-content:center;flex-wrap:wrap;padding:56px 20px 20px;
+background:radial-gradient(50% 90% at 50% 0%,#2b1f55 0%,var(--bg) 70%);border-top:1px solid var(--line)}
+.qsym{color:#fff;filter:drop-shadow(0 0 40px #a78bfa80)}.qsym svg{display:block;height:clamp(96px,18vh,190px);width:auto}
+.qhero h2{margin:8px 0;font-size:clamp(22px,3.2vw,40px);line-height:1.2;max-width:960px}
+.qhero p{color:var(--mut);max-width:860px;margin:0;line-height:1.5;font-size:clamp(14px,1.5vw,17px)}
+.qcard{grid-column:1/-1}.qcols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px}
+.qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;align-content:start}
+.qgrid span{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px;font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.qgrid b{display:block;font-size:15px;color:var(--tx);letter-spacing:0;margin-top:2px}
+@media (max-width:1180px){.qcols{grid-template-columns:1fr}}`;
 
   const TEMPLATE = `
 <section class="hero" aria-label="Orquestación Semántica Recursiva Autoevolutiva Nivel 4">
@@ -665,9 +862,17 @@ canvas{display:block;width:100%;height:260px}
   su hipótesis y su tesis. Son supuestos por validar, no resultados.</p>
   <div class="lgrid" data-k="links"></div>
 </section>
+<section class="qhero" data-k="qhero" aria-label="Después del match: red neuronal de moda y motor cuant MXN/CNY" hidden>
+  <div class="qsym">${SIMBOLO}</div>
+  <div><div class="eyebrow">Después del match de proveedores · Paymexbtc Core</div>
+  <h2>Orquestación Semántica Recursiva Autoevolutiva <span class="lvl">Nivel 4</span></h2>
+  <p>La red neuronal decide qué artículos están de moda por los influencers. El motor cuantitativo calcula el tipo de cambio
+  México–China y asume el riesgo con operaciones alcistas y bajistas sobre soportes y velas volátiles. Es el mismo enjambre
+  de 33 agentes y el mismo grafo; solo cambian los nombres.</p></div>
+</section>
 <section class="swarm" data-k="swarm" aria-label="Orquestación después del match">
  <div class="cols"><div class="main">
-  <div class="top"><div><h2><span class="mini" aria-hidden="true">${SIMBOLO}</span>Paymexbtc Core · Orquestación N4</h2>
+  <div class="top"><div><h2><span class="mini" aria-hidden="true">${SIMBOLO}</span><span data-k="ttitle">Paymexbtc Core · Orquestación N4</span></h2>
     <p data-k="tsub">Enjambre de 33 agentes · después del match: proveedor China → tendencia → FX MXN/CNY → SPEI</p></div>
     <div class="stats"><div class="stat"><b class="mono" data-k="sAg">0/33</b><span>Agentes activos</span></div>
     <div class="stat"><b class="mono" data-k="sCx">0</b><span>Conexiones</span></div>
@@ -696,6 +901,12 @@ canvas{display:block;width:100%;height:260px}
       <p class="note">Matemática cuantitativa estadística: velas con volatilidad estocástica, régimen oculto de Markov de 2 estados,
       soportes y resistencias de 20 velas y reversión a la media (z-score) para operar en alza y en baja. Datos simulados con fines
       demostrativos; no constituye asesoría de inversión ni promesa de rendimiento.</p></div>
+    <div class="card qcard" data-k="qcard" hidden><h3>Matemática cuant · muchas señales débiles combinadas</h3>
+      <div class="qcols"><div data-k="qsig"></div><div class="qgrid" data-k="qstats"></div></div>
+      <p class="note">Inspirado en métodos estadísticos descritos públicamente sobre fondos cuantitativos como el fondo Medallion
+      de Renaissance Technologies: muchas señales débiles combinadas, régimen oculto de Markov, reversión a la media
+      (Ornstein-Uhlenbeck) y tamaño por Kelly fraccional. Pay Mex no tiene relación con esas firmas ni usa sus modelos.
+      Datos simulados con fines demostrativos; no constituye asesoría de inversión ni promesa de rendimiento.</p></div>
   </div>
  </div>
  <aside class="card vc" aria-label="Panel para Venture Capital y hedge funds">
@@ -742,11 +953,14 @@ canvas{display:block;width:100%;height:260px}
       this.root.append(wrap);
       this.sitio = this.getAttribute("sitio") || "Pay Mex";
       this.modulo = this.getAttribute("modulo") || "Orquestación N4";
+      this.cuant = this.getAttribute("variante") === "cuant";
+      this.cfg = VARIANTES[this.cuant ? "cuant" : "base"];
+      this.byId = Object.fromEntries(this.cfg.agents.map((a) => [a[0], a]));
       Object.assign(this, { pos: layout(), edges: buildEdges(), tab: "log", speed: 3, playing: true, visible: true, history: [], run: 0, phase: 0 });
       Object.assign(this, { enlace: enlaceDe(this.sitio), unlocked: false });
       this.perfil = this.enlace ? PERFILES[this.enlace[0]] : null;
-      this.script = guionDe(this.perfil);
-      this.pasos = this.perfil ? this.perfil.pasos.map((p) => p[2]) : PASOS;
+      this.script = this.cuant ? this.cfg.script : guionDe(this.perfil);
+      this.pasos = this.cuant ? this.cfg.pasos : this.perfil ? this.perfil.pasos.map((p) => p[2]) : PASOS;
       this.reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       this.renderHero();
       this.renderLinks();
@@ -777,6 +991,13 @@ canvas{display:block;width:100%;height:260px}
     }
 
     renderHero() {
+      if (this.cuant) {
+        this.root.querySelector(".hero").hidden = true;
+        this.root.querySelector(".links").hidden = true;
+        this.$("qhero").hidden = false;
+        this.$("qcard").hidden = false;
+        return;
+      }
       this.$("sitio").textContent = this.sitio;
       this.$("modulo").textContent = this.modulo;
       const here = this.enlace ? this.enlace[0] : "";
@@ -788,6 +1009,12 @@ canvas{display:block;width:100%;height:260px}
 
     /* ---------- Enlaces de la página de inicio ---------- */
     renderLinks() {
+      if (this.cuant) {
+        this.$("ttitle").textContent = "Paymexbtc Core · Motor cuant N4";
+        this.$("mtitle").textContent = "Orden que llega del match";
+        this.$("tsub").textContent = "Enjambre de 33 agentes · después del match: influencers → red neuronal 4·5·1 → señales débiles → operación alcista / bajista → riesgo asumido";
+        return;
+      }
       const here = this.enlace ? this.enlace[0] : "";
       this.$("ltitle").textContent = `${ENLACES.length} enlaces · un solo formato Paymexbtc Core`;
       if (this.perfil) this.$("mtitle").textContent = this.perfil.panel[0];
@@ -823,7 +1050,7 @@ canvas{display:block;width:100%;height:260px}
       const ht = el("div", { class: "ht" });
       const block = (h, t) => { const d = el("div"); d.append(el("h4", {}, h), el("p", {}, t)); return d; };
       ht.append(
-        block("Hipótesis · producto único N4", "Un solo enjambre de 33 agentes puede ejecutar de punta a punta la importación México–China: match, tendencia, compra, cambio de divisas, pago y aprendizaje."),
+        block("Hipótesis · producto único N4", this.cfg.hip),
         block(`Hipótesis · ${e ? e[0] : this.sitio}`, e ? e[4] : "Este sitio usa la orquestación N4 completa."),
         block(`Tesis · ${e ? e[0] : this.sitio}`, e ? e[5] : "Cada sitio es una puerta de entrada al mismo enjambre."));
       const live = el("div", { class: "live" });
@@ -843,12 +1070,12 @@ canvas{display:block;width:100%;height:260px}
         return t;
       };
       box.append(ht,
-        el("h4", {}, "Por qué genera retorno"), table(["Motor de ingreso", "Mecanismo", "Palanca de escala"], MOTORES),
-        el("h4", {}, "Riesgo y control (hedge fund)"), table(["Riesgo", "Centinela que lo vigila"], RIESGOS),
+        el("h4", {}, "Por qué genera retorno"), table(["Motor de ingreso", "Mecanismo", "Palanca de escala"], this.cfg.motores),
+        el("h4", {}, "Riesgo y control (hedge fund)"), table(["Riesgo", "Centinela que lo vigila"], this.cfg.riesgos),
         el("h4", {}, "Corrida actual · números simulados"), live,
         el("h4", {}, "Métrica que valida la tesis"), el("p", { class: "note" }, e ? e[6] : "Órdenes ejecutadas por el enjambre y margen por orden."),
         el("p", { class: "note" }, "Retorno esperado = órdenes × (comisión + spread FX cubierto) + suscripciones, con costo marginal que baja en cada corrida. Es una hipótesis: todas las cifras son simuladas y no constituyen asesoría de inversión ni promesa de rendimiento."));
-      this.rows1 = DESPLIEGUE.map(([lvl, id, rol, ids]) => {
+      this.rows1 = this.cfg.despliegue.map(([lvl, id, rol, ids]) => {
         const tr = el("tr", { class: e && id === e[2] ? "f" : "" });
         const meter = el("span", { class: "meter" }); const fill = el("i", { style: "width:0%" }); meter.append(fill);
         const cnt = el("td", { class: "mono" }); const n = el("span"); cnt.append(meter, n);
@@ -857,7 +1084,7 @@ canvas{display:block;width:100%;height:260px}
         this.$("vc1").append(tr);
         return { ids, fill, n, last, key: id };
       });
-      this.rows2 = PHASES.map((p, i) => {
+      this.rows2 = this.cfg.phases.map((p, i) => {
         const tr = el("tr");
         const what = el("td"); const ev = el("div", { class: "note ev" });
         what.append(document.createTextNode(this.pasos[i]), ev);
@@ -873,7 +1100,7 @@ canvas{display:block;width:100%;height:260px}
       this.phaseLog[ph] = `${id} · ${text}`;
       const row = this.rows1.find((r) => r.ids.includes(id));
       if (row) this.groupLog[row.key] = text;
-      if (ph === PHASES.length - 1) this.unlocked = true;
+      if (ph === this.cfg.phases.length - 1) this.unlocked = true;
     }
 
     renderVc(s) {
@@ -913,7 +1140,7 @@ canvas{display:block;width:100%;height:260px}
         this.$("scn").append(el("button", { class: "btn", type: "button", "data-s": k, "aria-pressed": "false" }, t));
       });
       const legend = this.$("legend");
-      Object.values(GROUPS).forEach((g) => {
+      Object.values(this.cfg.groups).forEach((g) => {
         const item = el("span");
         item.append(el("i", { style: `background:${g.color}` }), document.createTextNode(`${g.label} `), el("span", { class: "r mono" }, g.range));
         legend.append(item);
@@ -926,7 +1153,7 @@ canvas{display:block;width:100%;height:260px}
       [["log", "Bitácora"], ["exp", "Expediente"], ["agent", "Agente"], ["learn", "Aprendizaje"]].forEach(([k, t]) => {
         this.$("tabs").append(el("button", { type: "button", role: "tab", "data-tab": k, "aria-selected": String(k === "log") }, t));
       });
-      PHASES.forEach((p, i) => {
+      this.cfg.phases.forEach((p, i) => {
         const b = el("button", { type: "button", "data-ph": String(i) });
         b.append(el("span", { class: "mono" }, String(i + 1).padStart(2, "0")), document.createTextNode(p));
         this.$("phases").append(b);
@@ -953,15 +1180,15 @@ canvas{display:block;width:100%;height:260px}
         return line;
       });
       this.nodeEls = {};
-      AGENTS.forEach((a) => this.addNode(a));
+      this.cfg.agents.forEach((a) => this.addNode(a));
       this.svg = svg;
       this.$("gwrap").prepend(svg);
-      this.$("count").textContent = `· ${AGENTS.length} nodos · ${this.edges.length} vínculos`;
+      this.$("count").textContent = `· ${this.cfg.agents.length} nodos · ${this.edges.length} vínculos`;
     }
 
     addNode([id, g, name, label, evo]) {
       const { x, y } = this.pos[id];
-      const color = GROUPS[g].color;
+      const color = this.cfg.groups[g].color;
       const r = nodeRadius(id, g, label);
       const node = sv("g", { tabindex: 0, role: "button", "aria-label": `${id} ${name}`, style: "cursor:pointer" });
       if (evo) node.append(sv("circle", { cx: x, cy: y, r: r + 6, fill: "none", stroke: color, "stroke-opacity": 0.5, "stroke-dasharray": "3 3" }));
@@ -1052,7 +1279,8 @@ canvas{display:block;width:100%;height:260px}
       Object.values(this.nodeEls).forEach((n) => { n.halo.setAttribute("opacity", 0); n.body.setAttribute("stroke-opacity", 0.55); });
       this.logEl = el("div", { class: "log", role: "log", "aria-live": "off" });
       this.addLog("", `Corrida ${this.run} · escenario ${scn}: orquestación N4 sobre ${this.sitio}.`);
-      if (this.enlace) this.addLog("", `Hipótesis de ${this.enlace[0]}: ${this.enlace[4]}`);
+      if (this.cuant) this.addLog("", `Hipótesis cuant: ${this.cfg.hip}`);
+      else if (this.enlace) this.addLog("", `Hipótesis de ${this.enlace[0]}: ${this.enlace[4]}`);
       const s = this.state();
       this.updateStats(s);
       this.showTab(this.tab);
@@ -1066,7 +1294,10 @@ canvas{display:block;width:100%;height:260px}
       const fxa = analyzeFx(this.fx);
       const top = this.trends[0];
       const total = this.price * this.qty * fxa.last.c * SPREAD;
-      return { sitio: this.sitio, top, qty: this.qty, price: this.price, sim: this.sim, reliab: this.reliab, fx: this.fx, fxa, total, run: this.run };
+      const base = { sitio: this.sitio, top, qty: this.qty, price: this.price, sim: this.sim, reliab: this.reliab, fx: this.fx, fxa, total, run: this.run };
+      if (!this.cuant) return base;
+      return { ...base, trends: this.trends, h: hidden(top.x), hot: this.trends.filter((t) => t.score > HOT).length,
+        q: quantStats(this.fx, fxa, top.score, total * fxa.hedge) };
     }
 
     schedule() {
@@ -1156,7 +1387,7 @@ canvas{display:block;width:100%;height:260px}
     }
 
     setTip(id) {
-      const a = AGENT_BY_ID[id];
+      const a = this.byId[id];
       if (a) this.$("tip").replaceChildren(el("span", { class: "mono" }, id), document.createTextNode(a[2]));
     }
 
@@ -1165,7 +1396,7 @@ canvas{display:block;width:100%;height:260px}
       const stamp = `${String(Math.floor(this.t0 / 60)).padStart(2, "0")}:${String(this.t0 % 60).padStart(2, "0")}`;
       const body = el("span");
       if (id) {
-        const g = GROUPS[AGENT_BY_ID[id][1]];
+        const g = this.cfg.groups[this.byId[id][1]];
         body.append(el("span", { class: "tag mono", style: `color:${g.color};border-color:${g.color}66` }, id));
       }
       body.append(document.createTextNode(text));
@@ -1188,6 +1419,7 @@ canvas{display:block;width:100%;height:260px}
     }
 
     renderMatch(s) {
+      if (this.cuant) { this.renderOrder(s); return; }
       const caso = this.perfil ? this.perfil.panel[1] : [["Comprador (persona moral)", `Comercializadora ${this.sitio}, S.A. de C.V. (demo)`],
         ["Proveedor en China", "Shenzhen Lianfa Trading Co., Ltd. (demo)"]];
       const rows = [...caso, ["Artículo en tendencia", s.top.name],
@@ -1211,17 +1443,21 @@ canvas{display:block;width:100%;height:260px}
 
     fillExpediente(put) {
       const s = this.state();
-      put("Expediente", `N4-${String(this.run).padStart(4, "0")}`); put("Fase", PHASES[this.phase]);
+      put("Expediente", `N4-${String(this.run).padStart(4, "0")}`); put("Fase", this.cfg.phases[this.phase]);
       put("Similitud match", s.sim.toFixed(2)); put("Confiabilidad", `${s.reliab}/100`); put("SKU", s.top.name);
       put("P(moda)", pct(s.top.score)); put("Spot MXN/CNY", s.fxa.last.c.toFixed(4)); put("Señal", s.fxa.signal);
       put("Cobertura", pct(s.fxa.hedge)); put("Resultado FX sim.", mxn(this.fx.pnl));
+      if (this.cuant) {
+        put("Ventaja combinada", signed(s.q.edge)); put("Dirección", dirTxt(s.q.dir)); put("Kelly ¼", `${s.q.lev.toFixed(2)}×`);
+        put("Acierto", pct(s.q.hit)); put("Sharpe anualizado", s.q.sharpe.toFixed(2));
+      }
     }
 
     fillAgent(put) {
       const id = this.selected || "AG-33";
-      const [, g, name, , evo] = AGENT_BY_ID[id];
+      const [, g, name, , evo] = this.byId[id];
       const links = this.edges.filter((e) => e.a === id || e.b === id).map((e) => (e.a === id ? e.b : e.a));
-      put("Agente", id); put("Función", name); put("Grupo", GROUPS[g].label); put("Autoevolutivo", evo ? "Sí ∞" : "No");
+      put("Agente", id); put("Función", name); put("Grupo", this.cfg.groups[g].label); put("Autoevolutivo", evo ? "Sí ∞" : "No");
       put("Vínculos", links.join(", ") || "—"); put("Activo en corrida", this.active.has(id) ? "Sí" : "No");
     }
 
@@ -1275,10 +1511,43 @@ canvas{display:block;width:100%;height:260px}
       hline(a.resistance, "#fb923c", "resistencia");
       hline(a.sma, "#a78bfa", "media 20");
       this.renderFxRow(a);
+      if (this.cuant) this.renderQuant(this.state());
+    }
+
+    renderOrder(s) {
+      const rows = [["Viene de", `Match de proveedores · ${this.sitio}`], ["Proveedor en China", "Shenzhen Lianfa Trading Co., Ltd. (demo)"],
+        ["Artículo de moda", s.top.name], ["P(moda)", pct(s.top.score)], ["Piezas", num(s.qty)], ["Pago en CNY", `¥${num(s.price * s.qty)}`],
+        ["Spot MXN/CNY", s.fxa.last.c.toFixed(4)], ["Total cliente (TC fijo)", mxn(s.total)], ["Operación del motor", dirTxt(s.q.dir)]];
+      this.$("match").replaceChildren(...rows.map(([k, v]) => { const d = el("div"); d.append(el("dt", {}, k), el("dd", {}, v)); return d; }));
+    }
+
+    renderQuant(s) {
+      const t = el("table", { class: "vt" });
+      const hr = el("tr");
+      ["Señal débil", "Peso", "Valor", "Aporte"].forEach((h) => hr.append(el("th", {}, h)));
+      const th = el("thead"); th.append(hr);
+      const tb = el("tbody");
+      const row = (cells, cls = "") => { const tr = el("tr", { class: cls }); cells.forEach((c) => tr.append(el("td", { class: "mono" }, c))); tb.append(tr); };
+      s.q.signals.forEach(([name, w, v]) => row([name, w.toFixed(2), signed(v), signed(w * v)]));
+      row(["× Confianza por régimen (1 − ½·P(volátil))", "", pct(s.q.conf), ""]);
+      row(["= Ventaja combinada", "", "", signed(s.q.edge)], "f");
+      t.append(th, tb);
+      const dir = el("p", { class: "fxrow" });
+      dir.append(document.createTextNode("Decisión del motor "), el("b", { class: `mono ${s.q.dir === "alcista" ? "up" : s.q.dir === "bajista" ? "dn" : ""}` }, dirTxt(s.q.dir)));
+      this.$("qsig").replaceChildren(t, dir);
+      const stat = (k, v) => { const d = el("span"); d.append(document.createTextNode(k), el("b", { class: "mono" }, v)); return d; };
+      this.$("qstats").replaceChildren(
+        stat("Acierto de la muestra", pct(s.q.hit)), stat("P(acierto) por operación", pct(s.q.pWin)),
+        stat("Sharpe anualizado (muestra corta)", s.q.sharpe.toFixed(2)), stat("Vida media OU", `${s.q.half.toFixed(1)} velas`),
+        stat("Kelly f*", s.q.kelly.toFixed(2)), stat(`Apalancamiento ¼ Kelly (tope ${APALANCAMIENTO_MAX}×)`, `${s.q.lev.toFixed(2)}×`),
+        stat("Drawdown máximo", pct(s.q.mdd)), stat("VaR 99 % 1 día", mxn(s.q.var99)),
+        stat("Operaciones alcistas", String(s.q.nLong)), stat("Operaciones bajistas", String(s.q.nShort)));
     }
 
     renderFxRow(a) {
-      const sig = { alcista: ["▲ ALCISTA · compra CNY", "up"], bajista: ["▼ BAJISTA · vende CNY", "dn"], neutral: ["◆ NEUTRAL · mantiene", ""] }[a.signal];
+      // En la variante cuant la señal es la del combinador de señales débiles, la misma que ejecuta IA3.
+      const dir = this.cuant ? this.state().q.dir : a.signal;
+      const sig = { alcista: ["▲ ALCISTA · compra CNY", "up"], bajista: ["▼ BAJISTA · vende CNY", "dn"], neutral: ["◆ NEUTRAL · mantiene", ""] }[dir];
       const pos = this.fx.pos > 0 ? "larga CNY" : this.fx.pos < 0 ? "corta CNY" : "plana";
       const item = (k, v, cls = "") => { const d = el("span"); d.append(document.createTextNode(`${k} `), el("b", { class: `mono ${cls}` }, v)); return d; };
       this.$("fxrow").replaceChildren(item("Spot", a.last.c.toFixed(4)), item("Señal", sig[0], sig[1]), item("P(volátil)", pct(this.fx.pVol)),

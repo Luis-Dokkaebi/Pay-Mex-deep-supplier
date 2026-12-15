@@ -71,13 +71,20 @@ Es un web component sin dependencias (`<orquestacion-n4>`), compatible con CSP `
    - **Fase 2 — Qué hizo Pay Mex, paso a paso:** las 8 fases de la corrida con la evidencia que registra la bitácora y su estado.
    - **Fase 3 — Hipótesis y tesis de inversión:** se abre al terminar la ejecución (o con «Ver la tesis ahora»). Muestra la hipótesis y la tesis del sitio actual, los motores de ingreso, el riesgo con el centinela que lo controla y los números simulados de la corrida.
 
-Todas las cifras son simuladas con fines demostrativos. La página lo dice y aclara que no es asesoría de inversión. A propósito, no nombra ni atribuye métodos de fondos o firmas de terceros.
+6. **Página cuant debajo, después del match (`variante="cuant"`):** un segundo `<orquestacion-n4>` con la misma estructura de grafo (mismos 33 agentes, ids, capas, vínculos y posiciones); solo cambian nombres, fases y guion. Muestra el símbolo Paymex BTC en grande y el nombre del producto, y se enfoca en:
+   - **Red neuronal de moda** (AG-09–14 + IA1): capa de entrada de influencers, capa oculta tanh de 5 neuronas, salida sigmoide P(moda), ranking de artículos y retropropagación autoevolutiva.
+   - **Motor cuant MXN/CNY** (AG-15–20 + IA2/IA3): velas y régimen oculto de Markov, soportes, resistencias y vida media de reversión Ornstein-Uhlenbeck, combinador de señales débiles (reversión, momentum, demanda por moda), operaciones alcistas y bajistas, Kelly fraccional (¼, tope 3×), VaR 99 %, drawdown, acierto y Sharpe sobre un backtest de las velas simuladas, neto de costo por operación.
+   - Fases: Post-match → Influencers → P(moda) → Velas y régimen → Señales débiles → Kelly y riesgo → Alcista / bajista → Autoevolución.
+
+Todas las cifras son simuladas con fines demostrativos. La página lo dice y aclara que no es asesoría de inversión. La tarjeta cuant menciona el fondo Medallion de Renaissance Technologies solo como inspiración de métodos estadísticos descritos públicamente, y aclara que Pay Mex no tiene relación con esas firmas ni usa sus modelos.
 
 ### Uso
 
 ```html
 <script src="/n4/orquestacion-n4.js" defer></script>
 <orquestacion-n4 sitio="Pay Mex Gamma" modulo="Memorándum y evolución autoevolutiva"></orquestacion-n4>
+<!-- opcional, debajo: misma estructura de grafo con nombres del motor cuant -->
+<orquestacion-n4 variante="cuant" sitio="Pay Mex Gamma"></orquestacion-n4>
 ```
 
 En los sitios Next.js lo envuelve `components/OrquestacionN4.tsx` (`next/script` + `createElement`). Demo local: abrir `n4/index.html`.
