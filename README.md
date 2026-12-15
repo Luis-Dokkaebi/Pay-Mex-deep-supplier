@@ -12,6 +12,11 @@ Es un web component sin dependencias (`<orquestacion-n4>`), compatible con CSP `
    - **Red neuronal de tendencias** (AG-09–14 + IA1): perceptrón 4·5·1 sobre menciones de influencers, engagement, velocidad de crecimiento y sentimiento; decide qué artículos están de moda.
    - **Motor FX MXN/CNY** (AG-15–20 + IA3): velas con volatilidad estocástica, filtro de régimen oculto de Markov de 2 estados, soportes y resistencias de 20 velas y señales de reversión a la media (z-score) para posiciones alcistas y bajistas. Pay Mex asume el riesgo cambiario con una razón de cobertura y un tipo de cambio fijo al cliente.
    - **Centinelas** (AG-21–32), **Gobernanza N4** (AG-01–04) y externos (comprador MX, proveedor CN, influencers, mercado FX, banco SPEI, logística).
+3. **13 enlaces con un solo formato:** cada solución (Deep Supplier, Tendencias, Open Bank, Quantum HFT, Investment, Bitinvestment, Tensor, Alfa, Gamma, Omega, Safe, App, Triple) se muestra con la misma tarjeta Paymexbtc Core: flujo, orquestador foco, hipótesis, tesis, métrica a validar y enlace a su sitio en Vercel. El sitio actual aparece marcado como «Estás aquí».
+4. **Panel VC · hedge fund al lado de la orquestación** (debajo en pantallas de menos de 1700 px), en orden estricto:
+   - **Fase 1 — Ejecución y despliegue multi-agente:** AG-33 → 4 orquestadores (AG-01, AG-05, AG-09, AG-15) → sub-agentes, centinelas e IA, con agentes desplegados y último evento en vivo.
+   - **Fase 2 — Qué hizo Pay Mex, paso a paso:** las 8 fases de la corrida con la evidencia que registra la bitácora y su estado.
+   - **Fase 3 — Hipótesis y tesis de inversión:** se abre al terminar la ejecución (o con «Ver la tesis ahora»). Muestra la hipótesis y la tesis del sitio actual, los motores de ingreso, el riesgo con el centinela que lo controla y los números simulados de la corrida.
 
 Todas las cifras son simuladas con fines demostrativos. La página lo dice y aclara que no es asesoría de inversión. A propósito, no nombra ni atribuye métodos de fondos o firmas de terceros.
 
