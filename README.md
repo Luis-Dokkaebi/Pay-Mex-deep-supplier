@@ -102,3 +102,54 @@ Cada copia vive en `public/n4/orquestacion-n4.js` (en Appaymex: `n4/orquestacion
 | Usuario-Pay-Mex | `public/index.html` |
 | PayMexVC | `web/index.html` |
 | PayMexTriple (fx-shield, risk-treasury, dynamic) | `apps/*/src/app/page.tsx`; componente en `shared/components/` |
+
+## Dualidad N4 · consola de dos hojas de 33 agentes
+
+`n4/dualidad-n4.js` es la fuente canónica de la consola **Dualidad N4**, réplica de la consola Pay Mex Dualidad (Hoja 1 / Hoja 2) como web component sin dependencias (`<dualidad-n4>`), compatible con CSP estricta (`script-src 'self'`, sin estilos en línea).
+
+Se mantiene la orquestación semántica, recursiva y autoevolutiva supervisada:
+
+- **Dos hojas de 33 agentes cada una** (1 raíz Nivel 4 + 3 orquestadores + 29 trabajadores, despachados en round-robin). La Hoja 1 lleva los procesos propios del sitio o empresa (OPS), la tesorería FX Pay Mex (FX) y los datos (DATA). La Hoja 2 lleva KYB, PLD y crédito (CRED).
+- Cada salida se etiqueta **HECHO / HIPÓTESIS / SIMULACIÓN / RIESGO**; el panel izquierdo cuenta las etiquetas por corrida.
+- **Aprendizaje:** al completar 33/33 cada hoja propone 3 ajustes de umbral en `PROPUESTO`. Solo se aprueban o rechazan después de marcar «Soy una persona y revisé el impacto». Las reglas legales (LFPIORPI, OFAC / PEP / 69-B, Travel Rule) están bloqueadas.
+- **Sincronía:** Iniciar, Pausar, Paso, Reiniciar y velocidad (1×/2×/4×) se aplican a las dos hojas y a otras pestañas del mismo sitio (`BroadcastChannel`). Balances y permisos nunca se comparten.
+- Fases 01–08 (Onboarding, KYB, operación del sitio, Tesorería FX, Fiscal SAT, Aduana o Regulación, Aprobación humana, Cierre).
+- Todo es DEMO con datos sintéticos: ninguna llamada a SPEI, exchanges ni listas reales.
+
+### Uso
+
+```html
+<script src="/n4/dualidad-n4.js" defer></script>
+<!-- Sitio: el perfil (nombres de hojas, procesos, expediente) sale del atributo sitio -->
+<dualidad-n4 sitio="Pay Mex Gamma" modulo="Memorándum y evolución autoevolutiva"></dualidad-n4>
+<!-- Empresa: los procesos se derivan de su idea -->
+<dualidad-n4 empresa="ADUANAFLOW" vertical="comercio exterior"
+             idea="automatiza expedientes, clasificación documental y seguimiento aduanero para importadores"
+             fx="1" numero="1"></dualidad-n4>
+```
+
+Atributo opcional `hoja="2"` para abrir en la Hoja 2. Un `sitio` sin perfil propio obtiene un perfil genérico válido.
+
+| Sitio | Hoja 1 | Hoja 2 |
+|---|---|---|
+| Pay Mex Deep Supplier | Supplier | Auditor |
+| Pay Mex Tensor | Tensor | Validador |
+| Pay Mex Bitinvestment | Quant | Comité |
+| Pay Mex Investment | Memo | Diligencia |
+| Pay Mex Quantum HFT | Quantum | Control |
+| Pay Mex Open Bank | OpenBank | Consent |
+| Pay Mex Gamma | Gamma | Gobierno |
+| Pay Mex Alfa | Alfa | Custodia |
+| Pay Mex Omega | Omega | Riesgo |
+| Pay Mex Safe | Safe | Siniestros |
+| Pay Mex App | App | Guardián |
+| Pay Mex Usuario | Usuario | Confianza |
+| Pay Mex VC | Radar | Tesis |
+| Pay Mex Triple · Dynamic / FX Shield / Risk & Treasury | Dynamic / Shield / Treasury | Evaluador / Vigía / Riesgo |
+| 100 startups (100-star-up-de-Pay-Mex) | nombre de la startup | Pay Mex |
+
+Va debajo de `<orquestacion-n4>` en cada sitio de la tabla anterior (en Next.js con el wrapper `DualidadN4.tsx`, junto a `OrquestacionN4.tsx`). En 100-star-up-de-Pay-Mex se abre en un diálogo al dar clic en la tarjeta de cada startup del directorio, o con el botón «Orquestación N4» de su ficha.
+
+Las copias viven junto a cada `orquestacion-n4.js`. Al cambiar el archivo aquí, copiarlo encima de esas copias. No editar las copias.
+
+Pruebas del núcleo: `node --test n4/dualidad-n4.test.mjs`.
